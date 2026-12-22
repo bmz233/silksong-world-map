@@ -2298,8 +2298,10 @@ class PharloomWorldEngine {
       }
     }
 
-    // Special-case vertical separation for belltown (h=75) vs belltown_shrine (dy=63 -> 12u vertical overlap)
-    if (this.layerId === 'main' && doOverlap) {
+    // Special-case vertical separation for belltown vs belltown_shrine:
+    // Tight spatial/zoom window centered ONLY on the overlapping middle (x < 1396, H < 140u) so the right-side
+    // belltown_06 junction (x >= 1402) stays 100% flush, and minimal push (just barely non-overlapping).
+    if (this.layerId === 'main' && doOverlap && halfH < 72.0) {
       let rTown = null, rShrine = null, rB04 = null, rB07 = null;
       for (let i = 0; i < activeRooms.length; i++) {
         const rid = activeRooms[i].id;
@@ -2309,12 +2311,17 @@ class PharloomWorldEngine {
         else if (rid === 'belltown_07') rB07 = activeRooms[i];
       }
       if (rTown && rShrine) {
-        const tx0 = rTown._sx + rTown.ab[0], tx1 = rTown._sx + rTown.ab[2], ty1 = rTown._sy + rTown.ab[3];
-        const sx0 = rShrine._sx + rShrine.ab[0], sx1 = rShrine._sx + rShrine.ab[2], sy0 = rShrine._sy + rShrine.ab[1];
+        const tx0 = rTown._sx + rTown.ab[0], tx1 = rTown._sx + rTown.ab[2], ty1 = rTown._sy + rTown.ab[3] - 3.0;
+        const sx0 = rShrine._sx + rShrine.ab[0], sx1 = rShrine._sx + rShrine.ab[2], sy0 = rShrine._sy + rShrine.ab[1] + 2.0;
         const ovX = Math.min(tx1, sx1) - Math.max(tx0, sx0);
         const ovY = ty1 - sy0;
-        if (ovX > 2.0 && ovY > -2.5) {
-          const push = Math.min(24.0, (ovY + 3.0) * ovStr);
+        // Smooth spatial fade: 1.0 when cam.x <= 1384, fades cleanly to 0.0 by cam.x >= 1400 (right-side belltown_06 seam!)
+        const xFade = Math.max(0.0, Math.min(1.0, (1400.0 - this.cam.x) / 16.0));
+        const yFade = Math.max(0.0, Math.min(1.0, 1.0 - Math.max(0.0, Math.abs(this.cam.y - 1894.0) - 26.0) / 24.0));
+        const zFade = Math.max(0.0, Math.min(1.0, (72.0 - halfH) / 18.0));
+        const spW = xFade * yFade * zFade;
+        if (spW > 0.01 && ovX > 2.0 && ovY > 0.0) {
+          const push = Math.min(12.0, ovY * spW);
           if (anchor === rShrine || anchor === rB04) {
             rTown._sy -= push;
             relievedSet.add(rTown.idx);
