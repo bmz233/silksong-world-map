@@ -978,12 +978,14 @@ class PharloomWorldEngine {
     this._ownerParent = new Map(); // ownerId -> parent ownerId (for 2nd/3rd-tier nested sub-maps)
     for (const [inlId, ig] of Object.entries(this.M.inlineGroups || {})) {
       for (const r of (ig.rooms || [])) this._roomOwner.set(r.id, inlId);
+      if (ig.layerId && ig.layerId !== 'main') this._ownerParent.set(inlId, ig.layerId);
     }
     for (const [subId, sv] of Object.entries(this.M.subscenes || {})) {
       for (const r of (sv.rooms || [])) this._roomOwner.set(r.id, subId);
       if (sv.parentSub) this._ownerParent.set(subId, sv.parentSub);
     }
     for (const d of (this.M.doorways || [])) {
+      if (d.mode === 'return') continue;
       if (!this._doorBySubId.has(d.subId)) this._doorBySubId.set(d.subId, d);
       if (d.parentInline && !this._ownerParent.has(d.subId)) this._ownerParent.set(d.subId, d.parentInline);
     }
@@ -1024,12 +1026,10 @@ class PharloomWorldEngine {
       this.roomById.set(r.id, r);
       this.roomByIdx.set(r.idx, r);
     }
-    if (layerId === 'main') {
-      for (const inlId of this.expandedInlineIds) {
-        const ig = this.M.inlineGroups && this.M.inlineGroups[inlId];
-        if (!ig) continue;
-        for (const r of ig.rooms) this.roomById.set(r.id, r);
-      }
+    for (const inlId of this.expandedInlineIds) {
+      const ig = this.M.inlineGroups && this.M.inlineGroups[inlId];
+      if (!ig || (ig.layerId || 'main') !== layerId) continue;
+      for (const r of ig.rooms) this.roomById.set(r.id, r);
     }
     this.edges = L.edges || {};
     this.conflictSet = new Set();
@@ -1073,31 +1073,55 @@ class PharloomWorldEngine {
     return willOpen;
   }
 
-  enterSubscene(subId, focusRoomId = null) {
+  enterSubscene(subId, focusRoomId = null, entryLx = null, entryLy = null) {
     const sub = this.M.subscenes && this.M.subscenes[subId];
     if (!sub) return;
     if (this.layerId === 'main') {
       this.savedMainCam = { x: this.camTarget.x, y: this.camTarget.y, halfH: this.camTarget.halfH };
     }
     this.setLayer(subId, false);
-    if (sub.entryFocus && (!focusRoomId || focusRoomId === sub.entry)) {
-      const r = this.roomById.get(sub.entry) || sub.rooms[0];
-      if (r) {
-        const [fx, fy] = sub.entryFocus;
-        this.camTarget = { x: r.rx + fx, y: r.ry + fy, halfH: 26.0 };
-        this.cam = { ...this.camTarget };
-        this._updateDynamicLayout(true);
-      } else {
-        this.fitWorld(true);
-      }
-    } else if (focusRoomId && this.roomById.has(focusRoomId)) {
-      this.focusRoom(focusRoomId, true);
-    } else if (sub.rooms.length === 1) {
-      this.focusRoom(sub.rooms[0].id, true);
+    const targetRoomId = (focusRoomId && this.roomById.has(focusRoomId)) ? focusRoomId : (sub.entry || (sub.rooms[0] && sub.rooms[0].id));
+    const r = targetRoomId ? this.roomById.get(targetRoomId) : sub.rooms[0];
+    if (r && entryLx !== null && entryLy !== null && isFinite(entryLx) && isFinite(entryLy)) {
+      this.camTarget = { x: r.rx + entryLx, y: r.ry + entryLy, halfH: 28.0 };
+      this.cam = { ...this.camTarget };
+      this._updateDynamicLayout(true);
+    } else if (sub.entryFocus && r && (!focusRoomId || focusRoomId === sub.entry)) {
+      const [fx, fy] = sub.entryFocus;
+      this.camTarget = { x: r.rx + fx, y: r.ry + fy, halfH: 28.0 };
+      this.cam = { ...this.camTarget };
+      this._updateDynamicLayout(true);
+    } else if (r) {
+      this.focusRoom(r.id, true);
     } else {
       this.fitWorld(true);
     }
     if (window.__syncLayerUI) window.__syncLayerUI(subId);
+  }
+
+  returnViaDoorway(d) {
+    if (!d) return;
+    const tgtLayer = d.returnLayer || 'main';
+    this.setLayer(tgtLayer, false);
+    if (d.returnExpand) {
+      this.toggleInlineGroup(d.returnExpand, true);
+    }
+    const rm = d.returnRoom ? this.roomById.get(d.returnRoom) : null;
+    if (rm && isFinite(d.returnLx) && isFinite(d.returnLy)) {
+      this._syncInlineRooms();
+      this.camTarget = { x: rm.rx + d.returnLx, y: rm.ry + d.returnLy, halfH: 32.0 };
+      this.cam = { ...this.camTarget };
+      this._updateDynamicLayout(true);
+    } else if (rm) {
+      this.focusRoom(rm.id, true);
+    } else if (tgtLayer === 'main' && this.savedMainCam) {
+      this.cam = { ...this.savedMainCam };
+      this.camTarget = { ...this.savedMainCam };
+      this._updateDynamicLayout(true);
+    } else {
+      this.fitWorld(true);
+    }
+    if (window.__syncLayerUI) window.__syncLayerUI(tgtLayer);
   }
 
   exitSubscene() {
@@ -2401,10 +2425,10 @@ class PharloomWorldEngine {
   }
 
   _syncInlineRooms() {
-    if (this.layerId === 'main' && this.expandedInlineIds.size) {
+    if (this.expandedInlineIds.size) {
       for (const inlId of this.expandedInlineIds) {
         const ig = this.M.inlineGroups && this.M.inlineGroups[inlId];
-        if (!ig) continue;
+        if (!ig || (ig.layerId || 'main') !== this.layerId) continue;
         const host = this.roomById.get(ig.mainRoom);
         if (!host) continue;
         for (const ir of ig.rooms) {
@@ -2663,11 +2687,11 @@ class PharloomWorldEngine {
     const hudHidden = document.body.classList.contains('hud-hidden');
 
     // 1. Subtle glowing connector tethers & outlines for currently expanded Tier-2 Inline Rooms!
-    if (this.layerId === 'main' && this.expandedInlineIds.size) {
+    if (this.expandedInlineIds.size) {
       ctx.save();
       for (const inlId of this.expandedInlineIds) {
         const ig = this.M.inlineGroups && this.M.inlineGroups[inlId];
-        if (!ig) continue;
+        if (!ig || (ig.layerId || 'main') !== this.layerId) continue;
         const host = this.roomById.get(ig.mainRoom);
         if (!host) continue;
         const dwx = host.rx + ig.lx, dwy = host.ry + ig.ly;
@@ -2710,9 +2734,11 @@ class PharloomWorldEngine {
         if (!this._isDoorwayVisibleInAct(d)) continue;
         if (d.parentInline && !this.expandedInlineIds.has(d.parentInline)) continue;
         const isInline = (d.mode === 'inline');
+        const isReturn = (d.mode === 'return');
         const isExpanded = isInline && this.expandedInlineIds.has(d.subId);
-        // Only collapsed / non-expanded arrows fade out when zoomed out past 380u!
-        if (!isExpanded && viewH > 380) continue;
+        // Only collapsed / non-expanded arrows fade out when zoomed out past 380u! (Return arrows stay visible up to 460u!)
+        if (!isExpanded && !isReturn && viewH > 380) continue;
+        if (isReturn && viewH > 460) continue;
         // Hide unrelated doorway arrows when inside an isolated nested interior
         if (this.activeInterior && d.mainRoom !== this.activeInterior.id) continue;
         const rm = this.roomById.get(d.mainRoom);
@@ -2726,11 +2752,16 @@ class PharloomWorldEngine {
         const sz = (isHov ? 30 : (isExpanded ? (viewH > 380 ? 22 : 26) : 24)) * dpr;
         const rad = sz * 0.5;
 
-        // Subtle blue aura ring when hovered or expanded
-        if (isHov || isExpanded) {
+        // Subtle aura ring when hovered, expanded, or return exit portal
+        if (isHov || isExpanded || isReturn) {
           const grad = ctx.createRadialGradient(px, py, rad * 0.3, px, py, rad * 1.9);
-          grad.addColorStop(0, isHov ? 'rgba(116, 198, 255, 0.72)' : 'rgba(84, 168, 245, 0.45)');
-          grad.addColorStop(1, 'rgba(64, 148, 235, 0.0)');
+          if (isReturn) {
+            grad.addColorStop(0, isHov ? 'rgba(255, 214, 108, 0.78)' : 'rgba(240, 188, 92, 0.42)');
+            grad.addColorStop(1, 'rgba(240, 188, 92, 0.0)');
+          } else {
+            grad.addColorStop(0, isHov ? 'rgba(116, 198, 255, 0.72)' : 'rgba(84, 168, 245, 0.45)');
+            grad.addColorStop(1, 'rgba(64, 148, 235, 0.0)');
+          }
           ctx.fillStyle = grad;
           ctx.beginPath(); ctx.arc(px, py, rad * 1.9, 0, Math.PI * 2); ctx.fill();
         }
@@ -2738,32 +2769,32 @@ class PharloomWorldEngine {
         if (arrowReady) {
           ctx.save();
           ctx.translate(px, py);
-          if (isExpanded) ctx.rotate(Math.PI); // Flip arrow 180° when expanded -> clearly indicates collapse!
+          if (isExpanded || isReturn) ctx.rotate(Math.PI); // Flip arrow 180° when expanded OR return exit!
           ctx.drawImage(arrowImg, -rad, -rad, sz, sz);
           ctx.restore();
         } else {
-          ctx.fillStyle = '#153872'; ctx.strokeStyle = '#6fb8ff'; ctx.lineWidth = 2 * dpr;
+          ctx.fillStyle = '#153872'; ctx.strokeStyle = isReturn ? '#ffd86b' : '#6fb8ff'; ctx.lineWidth = 2 * dpr;
           ctx.beginPath(); ctx.arc(px, py, rad * 0.75, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         }
 
-        const showLabel = isHov || (isExpanded && viewH <= 420) || viewH <= 95;
+        const showLabel = isHov || (isExpanded && viewH <= 420) || (isReturn && viewH <= 150) || viewH <= 95;
         let hitW = sz * 1.25, hitH = sz * 1.25;
         if (showLabel) {
           const title = isEn ? d.en : d.cn;
-          const cntTxt = (!isInline && d.count > 1) ? (isEn ? ` (${d.count})` : ` (${d.count}厅)`) : '';
+          const cntTxt = (!isInline && !isReturn && d.count > 1) ? (isEn ? ` (${d.count})` : ` (${d.count}厅)`) : '';
           let prefTxt = '';
           if (isInline) prefTxt = isExpanded ? (isEn ? 'Collapse · ' : '收起 · ') : (isHov ? (isEn ? 'Expand · ' : '展开 · ') : '');
-          else if (isHov) prefTxt = isEn ? 'Enter · ' : '进入 · ';
+          else if (!isReturn && isHov) prefTxt = isEn ? 'Enter · ' : '进入 · ';
           const lbl = `${prefTxt}${title}${cntTxt}`;
           const tw = ctx.measureText(lbl).width + 14 * dpr;
           const th = fSize * 1.72;
           const ly = py - rad - th * 0.62 - 2 * dpr;
-          ctx.fillStyle = isHov ? 'rgba(18, 36, 66, 0.96)' : (isExpanded ? 'rgba(14, 30, 56, 0.90)' : 'rgba(10, 14, 22, 0.84)');
+          ctx.fillStyle = isHov ? 'rgba(18, 36, 66, 0.96)' : (isReturn ? 'rgba(28, 22, 12, 0.88)' : (isExpanded ? 'rgba(14, 30, 56, 0.90)' : 'rgba(10, 14, 22, 0.84)'));
           ctx.fillRect(px - tw * 0.5, ly - th * 0.5, tw, th);
-          ctx.strokeStyle = isHov ? '#8cc9ff' : (isExpanded ? '#5da8f2' : 'rgba(102, 164, 228, 0.55)');
+          ctx.strokeStyle = isHov ? '#8cc9ff' : (isReturn ? 'rgba(246, 206, 118, 0.72)' : (isExpanded ? '#5da8f2' : 'rgba(102, 164, 228, 0.55)'));
           ctx.lineWidth = 1 * dpr;
           ctx.strokeRect(px - tw * 0.5, ly - th * 0.5, tw, th);
-          ctx.fillStyle = isHov ? '#ffffff' : '#e4f0fb';
+          ctx.fillStyle = isHov ? '#ffffff' : (isReturn ? '#fff2cc' : '#e4f0fb');
           ctx.fillText(lbl, px, ly);
           hitW = Math.max(hitW, tw);
         }
@@ -3089,11 +3120,11 @@ class PharloomWorldEngine {
           }
         }
       }
-      // Include currently expanded Tier-2 Inline Rooms right beside their doorways!
-      if (this.layerId === 'main' && this.expandedInlineIds.size) {
+      // Include currently expanded Tier-2 Inline Rooms right beside their doorways (on main OR any subscene!)
+      if (this.expandedInlineIds.size) {
         for (const inlId of this.expandedInlineIds) {
           const ig = this.M.inlineGroups && this.M.inlineGroups[inlId];
-          if (!ig) continue;
+          if (!ig || (ig.layerId || 'main') !== this.layerId) continue;
           for (const r of ig.rooms) {
             const [ax0, ay0, ax1, ay1] = r.ab;
             if (r.rx + ax1 >= vx0 - pad && r.rx + ax0 <= vx1 + pad && r.ry + ay1 >= vy0 - pad && r.ry + ay0 <= vy1 + pad) {
@@ -3712,9 +3743,10 @@ function updateStatsText() {
   const L = engine.L;
   const isEn = (engine.lang === 'en');
   if (engine.layerId === 'main') {
+    const entryDoorsCnt = (M.doorways || []).filter(d => d.mode !== 'return').length;
     document.getElementById('worldStats').textContent = isEn
-      ? `Pharloom Mainland · ${L.rooms.length} Rooms · ${L.regions.length} Regions · ${(M.doorways||[]).length} Clickable Doorways · Offline WebGL2`
-      : `纺络大陆全连通 · ${L.rooms.length} 实机场景 · ${L.regions.length} 区域 · ${(M.doorways||[]).length} 处室内/子场景入口 · 离线 WebGL2`;
+      ? `Pharloom Mainland · ${L.rooms.length} Rooms · ${L.regions.length} Regions · ${entryDoorsCnt} Clickable Doorways · Offline WebGL2`
+      : `纺络大陆全连通 · ${L.rooms.length} 实机场景 · ${L.regions.length} 区域 · ${entryDoorsCnt} 处室内/子场景入口 · 离线 WebGL2`;
     navTitle.textContent = isEn ? 'PHARLOOM REGIONS' : '纺络王国区域';
   } else {
     document.getElementById('worldStats').textContent = isEn
@@ -3894,7 +3926,8 @@ window.addEventListener('mouseup', (e) => {
     const hit = hitTestDoorway(e.clientX, e.clientY);
     if (hit) {
       if (hit.mode === 'inline') engine.toggleInlineGroup(hit.subId);
-      else engine.enterSubscene(hit.subId, hit.entry);
+      else if (hit.mode === 'return') engine.returnViaDoorway(hit);
+      else engine.enterSubscene(hit.subId, hit.entry, hit.entryLx ?? null, hit.entryLy ?? null);
       return;
     }
     const ihit = hitTestInterior(e.clientX, e.clientY);
@@ -3906,7 +3939,7 @@ window.addEventListener('mouseup', (e) => {
     if (phit) {
       if (phit.proxyDoor) {
         if (phit.proxyDoor.mode === 'inline') engine.toggleInlineGroup(phit.proxyDoor.subId, true);
-        else engine.enterSubscene(phit.proxyDoor.subId, phit.proxyDoor.entry);
+        else engine.enterSubscene(phit.proxyDoor.subId, phit.proxyDoor.entry, phit.proxyDoor.entryLx ?? null, phit.proxyDoor.entryLy ?? null);
         return;
       }
       engine.camTarget.x = phit.wx;
