@@ -1,0 +1,1 @@
+window.__SS_ROOM("cog_dancers_boss",{"id":"cog_dancers_boss","name":"cog_dancers_boss","w":60.0,"h":40.0,"actBox":[0.0,0.0,60.0,40.0],"sky":null,"blurZ":999.0,"sat":0.85,"amb":[0.72,0.72,0.72],"hl":[0.9,0.9,0.9,0.5],"lut":null,"ptype":"sparks","pcol":[0.95,0.72,0.35,0.55],"atlases":[],"lights":[],"tiles":[],"q":[],"anims":[],"ents":[]});

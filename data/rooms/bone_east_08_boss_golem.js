@@ -1,0 +1,1 @@
+window.__SS_ROOM("bone_east_08_boss_golem",{"id":"bone_east_08_boss_golem","name":"bone_east_08_boss_golem","w":60.0,"h":40.0,"actBox":[0.0,0.0,60.0,40.0],"sky":null,"blurZ":999.0,"sat":0.85,"amb":[0.72,0.72,0.72],"hl":[0.9,0.9,0.9,0.5],"lut":null,"ptype":"ash","pcol":[0.88,0.78,0.65,0.45],"atlases":[],"lights":[],"tiles":[],"q":[],"anims":[],"ents":[]});

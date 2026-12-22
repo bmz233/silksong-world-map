@@ -1,0 +1,1 @@
+window.__SS_ROOM("bonetown_boss",{"id":"bonetown_boss","name":"bonetown_boss","w":60.0,"h":40.0,"actBox":[0.0,0.0,60.0,40.0],"sky":null,"blurZ":999.0,"sat":0.85,"amb":[0.72,0.72,0.72],"hl":[0.9,0.9,0.9,0.5],"lut":null,"ptype":"dust","pcol":[0.75,0.7,0.6,0.45],"atlases":[],"lights":[],"tiles":[],"q":[],"anims":[],"ents":[]});

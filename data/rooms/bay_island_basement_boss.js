@@ -1,0 +1,1 @@
+window.__SS_ROOM("bay_island_basement_boss",{"id":"bay_island_basement_boss","name":"bay_island_basement_boss","w":60.0,"h":40.0,"actBox":[0.0,0.0,60.0,40.0],"sky":null,"blurZ":999.0,"sat":0.85,"amb":[0.72,0.72,0.72],"hl":[0.9,0.9,0.9,0.5],"lut":null,"ptype":"mist","pcol":[0.7,0.82,0.9,0.45],"atlases":[],"lights":[],"tiles":[],"q":[],"anims":[],"ents":[]});
