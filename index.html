@@ -920,6 +920,7 @@ class PharloomWorldEngine {
     this.enabledEnts = new Set(); // Independent toggles for in-world sprites: 'npc', 'mob', 'boss'
     this._pinHits = [];
     this.hoveredPin = null;
+    this._buildSubRoomPortalIndex();
 
     // Dual-Act Map Switcher: actMode = 2 (第二幕 Act II) or 3 (第三幕 Act III)!
     this.actMode = 2;
@@ -969,6 +970,45 @@ class PharloomWorldEngine {
     this.resize();
     this._startLoop();
     this._startBackgroundPreloader();
+  }
+
+  _buildSubRoomPortalIndex() {
+    this._roomOwner = new Map();   // non-main roomId -> ownerId (inlineGroupId or subsceneId)
+    this._doorBySubId = new Map(); // ownerId -> primary doorway object in M.doorways
+    this._ownerParent = new Map(); // ownerId -> parent ownerId (for 2nd/3rd-tier nested sub-maps)
+    for (const [inlId, ig] of Object.entries(this.M.inlineGroups || {})) {
+      for (const r of (ig.rooms || [])) this._roomOwner.set(r.id, inlId);
+    }
+    for (const [subId, sv] of Object.entries(this.M.subscenes || {})) {
+      for (const r of (sv.rooms || [])) this._roomOwner.set(r.id, subId);
+      if (sv.parentSub) this._ownerParent.set(subId, sv.parentSub);
+    }
+    for (const d of (this.M.doorways || [])) {
+      if (!this._doorBySubId.has(d.subId)) this._doorBySubId.set(d.subId, d);
+      if (d.parentInline && !this._ownerParent.has(d.subId)) this._ownerParent.set(d.subId, d.parentInline);
+    }
+  }
+
+  // Resolves a hidden sub-map roomId up to the currently visible doorway portal on this.layerId (supports Tier-2 & Tier-3 nesting!)
+  _resolvePinDoorway(roomId) {
+    let cur = this._roomOwner && this._roomOwner.get(roomId);
+    let guard = 0;
+    while (cur && guard++ < 8) {
+      const d = this._doorBySubId.get(cur);
+      if (d && (d.layerId || 'main') === this.layerId) {
+        if (!d.parentInline || this.expandedInlineIds.has(d.parentInline)) {
+          if (this._isDoorwayVisibleInAct(d)) {
+            const host = this.roomById.get(d.mainRoom);
+            if (host && this._isRoomVisibleInAct(host)) return { d, host };
+          }
+          return null;
+        }
+        cur = d.parentInline;
+        continue;
+      }
+      cur = this._ownerParent.get(cur);
+    }
+    return null;
   }
 
   setLayer(layerId, fit = true) {
@@ -2763,6 +2803,9 @@ class PharloomWorldEngine {
     }
 
     // 3. All 29 Gamersky Toggleable World Map Pin Layers (rendered from 1 single UV sprite-sheet atlas!)
+    //    - Pins in currently visible rooms (main + expanded inline + active subscene) render at EXACT coordinates.
+    //    - Pins inside collapsed inline rooms or deeper subscenes (Tier 2 / Tier 3) automatically project onto their
+    //      visible doorway portal arrow on the current map, and jump to their exact sub-map coordinates once opened!
     if (this.enabledPins && this.enabledPins.size > 0 && !hudHidden) {
       const mDict = (this.pinData && this.pinData.markers) || {};
       const uvDict = (this.pinData && this.pinData.uv) || {};
@@ -2775,6 +2818,8 @@ class PharloomWorldEngine {
       const fSize = Math.round(10.5 * dpr);
       ctx.font = `600 ${fSize}px "PingFang SC", "Songti SC", sans-serif`;
       let hovDraw = null;
+      // Collect projected pins for hidden sub-maps grouped by doorway -> category
+      const doorProxies = new Map(); // doorKey -> { d, host, wx, wy, cats: Map<cat, items[]> }
       for (const cat of this.enabledPins) {
         const list = mDict[cat] || [];
         const uv = uvDict[cat];
@@ -2784,35 +2829,127 @@ class PharloomWorldEngine {
           const mAct = m[5] || 0;
           if (mAct !== 0 && mAct !== this.actMode) continue;
           const rm = this.roomById.get(m[0]);
-          if (!rm || !this._isRoomVisibleInAct(rm)) continue;
-          const wx = rm.rx + m[1], wy = rm.ry + m[2];
-          const px = (wx - x0) * sx, py = this.h - (wy - y0) * sy;
-          if (px < -30 || px > this.w + 30 || py < -30 || py > this.h + 30) continue;
-          const isHov = (this.hoveredPin && this.hoveredPin.cat === cat && this.hoveredPin.m === m);
-          const sz = isHov ? baseSz * 1.28 : baseSz;
+          if (rm) {
+            if (!this._isRoomVisibleInAct(rm)) continue;
+            const wx = rm.rx + m[1], wy = rm.ry + m[2];
+            const px = (wx - x0) * sx, py = this.h - (wy - y0) * sy;
+            if (px < -30 || px > this.w + 30 || py < -30 || py > this.h + 30) continue;
+            const isHov = (this.hoveredPin && !this.hoveredPin.proxyDoor && this.hoveredPin.cat === cat && this.hoveredPin.m === m);
+            const sz = isHov ? baseSz * 1.28 : baseSz;
+            const r = sz * 0.5;
+            if (atlasOk && uv) {
+              ctx.drawImage(this.pinAtlasImg, sx0, sy0, cell, cell, px - r, py - r, sz, sz);
+            } else {
+              ctx.fillStyle = '#3a86e8'; ctx.beginPath(); ctx.arc(px, py, r * 0.6, 0, Math.PI * 2); ctx.fill();
+            }
+            if (this.showPinNames && !isHov && viewH <= 260) {
+              const lbl = isEn ? m[4] : m[3];
+              const tw = ctx.measureText(lbl).width + 8 * dpr;
+              const th = fSize * 1.48;
+              const ly = py - r - th * 0.55;
+              ctx.fillStyle = 'rgba(10, 14, 22, 0.80)';
+              ctx.fillRect(px - tw * 0.5, ly - th * 0.5, tw, th);
+              ctx.fillStyle = '#e8eef8';
+              ctx.fillText(lbl, px, ly);
+            }
+            if (isHov) hovDraw = { lbl: isEn ? m[4] : m[3], px, py, r };
+            this._pinHits.push({ cat, m, wx, wy, px: px / dpr, py: py / dpr, r: Math.max(12, r / dpr) });
+          } else {
+            // Room is inside a collapsed inline group or deeper subscene -> project onto its visible doorway arrow!
+            const res = this._resolvePinDoorway(m[0]);
+            if (!res) continue;
+            const { d, host } = res;
+            const dkey = `${d.subId}|${d.mainRoom}|${d.lx}|${d.ly}`;
+            let entry = doorProxies.get(dkey);
+            if (!entry) {
+              entry = { d, host, wx: host.rx + d.lx, wy: host.ry + d.ly, cats: new Map() };
+              doorProxies.set(dkey, entry);
+            }
+            let arr = entry.cats.get(cat);
+            if (!arr) { arr = []; entry.cats.set(cat, arr); }
+            arr.push(m);
+          }
+        }
+      }
+
+      // Render doorway-projected pins neatly at/around each doorway portal arrow
+      const badgeFont = `700 ${Math.round(9 * dpr)}px "PingFang SC", sans-serif`;
+      for (const [dkey, entry] of doorProxies) {
+        const { d, wx, wy, cats } = entry;
+        const basePx = (wx - x0) * sx, basePy = this.h - (wy - y0) * sy;
+        if (basePx < -60 || basePx > this.w + 60 || basePy < -60 || basePy > this.h + 60) continue;
+        const catEntries = Array.from(cats.entries());
+        const nCat = catEntries.length;
+        const arrowVisible = (viewH <= 380) || (d.mode === 'inline' && this.expandedInlineIds.has(d.subId));
+        const pSzBase = baseSz * (arrowVisible ? 0.86 : 0.96);
+        for (let ci = 0; ci < nCat; ci++) {
+          const [cat, items] = catEntries[ci];
+          const uv = uvDict[cat];
+          const sx0 = uv ? uv[4] * cell : 0, sy0 = uv ? uv[5] * cell : 0;
+          let ox = 0, oy = 0;
+          if (arrowVisible) {
+            // Tuck neatly on the rim of the blue doorway arrow so BOTH arrow & pin are crisp and clickable!
+            const orbit = Math.max(pSzBase * 0.78, 17 * dpr);
+            const ang = (nCat === 1) ? (-Math.PI * 0.22) : (-Math.PI * 0.75 + (ci / Math.max(1, nCat - 1)) * Math.PI * 1.5);
+            ox = Math.cos(ang) * orbit;
+            oy = Math.sin(ang) * orbit;
+          } else if (nCat > 1) {
+            const orbit = pSzBase * 0.62;
+            const ang = (ci / nCat) * Math.PI * 2 - Math.PI * 0.5;
+            ox = Math.cos(ang) * orbit;
+            oy = Math.sin(ang) * orbit;
+          }
+          const px = basePx + ox, py = basePy + oy;
+          const isHov = (this.hoveredPin && this.hoveredPin.proxyDoor === d && this.hoveredPin.cat === cat);
+          const sz = isHov ? pSzBase * 1.28 : pSzBase;
           const r = sz * 0.5;
           if (atlasOk && uv) {
             ctx.drawImage(this.pinAtlasImg, sx0, sy0, cell, cell, px - r, py - r, sz, sz);
           } else {
             ctx.fillStyle = '#3a86e8'; ctx.beginPath(); ctx.arc(px, py, r * 0.6, 0, Math.PI * 2); ctx.fill();
           }
+          // Mini count pill when >1 pin of the same category lies inside this sub-map
+          if (items.length > 1) {
+            ctx.save();
+            ctx.font = badgeFont;
+            const cntStr = `${items.length}`;
+            const bw = Math.max(13 * dpr, ctx.measureText(cntStr).width + 6 * dpr);
+            const bh = 12 * dpr;
+            const bx = px + r * 0.62, by = py - r * 0.62;
+            ctx.fillStyle = 'rgba(12, 22, 40, 0.94)';
+            ctx.beginPath(); ctx.roundRect(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.5); ctx.fill();
+            ctx.strokeStyle = '#ffd86b'; ctx.lineWidth = 1.1 * dpr; ctx.stroke();
+            ctx.fillStyle = '#fff5cc';
+            ctx.fillText(cntStr, bx, by + 0.5 * dpr);
+            ctx.restore();
+          }
+          // Build clear tooltip showing the sub-map doorway name + contained items
+          const dName = isEn ? d.en : d.cn;
+          const uniqNames = [];
+          for (const it of items) {
+            const nm = isEn ? it[4] : it[3];
+            if (!uniqNames.includes(nm)) uniqNames.push(nm);
+          }
+          const preview = uniqNames.slice(0, 3).join(isEn ? ', ' : '、') + (uniqNames.length > 3 ? (isEn ? ` (+${uniqNames.length - 3})` : ` 等${items.length}处`) : (items.length > uniqNames.length ? ` ×${items.length}` : ''));
+          const tip = isEn ? `[${dName}] ${preview}` : `【${dName}内】${preview}`;
           if (this.showPinNames && !isHov && viewH <= 260) {
-            const lbl = isEn ? m[4] : m[3];
-            const tw = ctx.measureText(lbl).width + 8 * dpr;
+            ctx.font = `600 ${fSize}px "PingFang SC", "Songti SC", sans-serif`;
+            const tw = ctx.measureText(tip).width + 8 * dpr;
             const th = fSize * 1.48;
             const ly = py - r - th * 0.55;
-            ctx.fillStyle = 'rgba(10, 14, 22, 0.80)';
+            ctx.fillStyle = 'rgba(10, 14, 22, 0.82)';
             ctx.fillRect(px - tw * 0.5, ly - th * 0.5, tw, th);
             ctx.fillStyle = '#e8eef8';
-            ctx.fillText(lbl, px, ly);
+            ctx.fillText(tip, px, ly);
           }
-          if (isHov) hovDraw = { cat, m, px, py, r };
-          this._pinHits.push({ cat, m, wx, wy, px: px / dpr, py: py / dpr, r: Math.max(12, r / dpr) });
+          if (isHov) hovDraw = { lbl: tip, px, py, r };
+          this._pinHits.push({ cat, m: items[0], proxyDoor: d, wx, wy, px: px / dpr, py: py / dpr, r: Math.max(12, r / dpr) });
         }
       }
+
       if (hovDraw) {
-        const { m, px, py, r } = hovDraw;
-        const lbl = isEn ? m[4] : m[3];
+        const { lbl, px, py, r } = hovDraw;
+        ctx.font = `600 ${fSize}px "PingFang SC", "Songti SC", sans-serif`;
         const tw = ctx.measureText(lbl).width + 14 * dpr;
         const th = fSize * 1.72;
         const ly = py - r - th * 0.65 - 3 * dpr;
@@ -3767,6 +3904,11 @@ window.addEventListener('mouseup', (e) => {
     }
     const phit = hitTestPin(e.clientX, e.clientY);
     if (phit) {
+      if (phit.proxyDoor) {
+        if (phit.proxyDoor.mode === 'inline') engine.toggleInlineGroup(phit.proxyDoor.subId, true);
+        else engine.enterSubscene(phit.proxyDoor.subId, phit.proxyDoor.entry);
+        return;
+      }
       engine.camTarget.x = phit.wx;
       engine.camTarget.y = phit.wy;
       engine.camTarget.halfH = Math.min(engine.camTarget.halfH, 32.0);
