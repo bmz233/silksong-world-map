@@ -2298,6 +2298,36 @@ class PharloomWorldEngine {
       }
     }
 
+    // Special-case vertical separation for belltown (h=75) vs belltown_shrine (dy=63 -> 12u vertical overlap)
+    if (this.layerId === 'main' && doOverlap) {
+      let rTown = null, rShrine = null, rB04 = null, rB07 = null;
+      for (let i = 0; i < activeRooms.length; i++) {
+        const rid = activeRooms[i].id;
+        if (rid === 'belltown') rTown = activeRooms[i];
+        else if (rid === 'belltown_shrine') rShrine = activeRooms[i];
+        else if (rid === 'belltown_04') rB04 = activeRooms[i];
+        else if (rid === 'belltown_07') rB07 = activeRooms[i];
+      }
+      if (rTown && rShrine) {
+        const tx0 = rTown._sx + rTown.ab[0], tx1 = rTown._sx + rTown.ab[2], ty1 = rTown._sy + rTown.ab[3];
+        const sx0 = rShrine._sx + rShrine.ab[0], sx1 = rShrine._sx + rShrine.ab[2], sy0 = rShrine._sy + rShrine.ab[1];
+        const ovX = Math.min(tx1, sx1) - Math.max(tx0, sx0);
+        const ovY = ty1 - sy0;
+        if (ovX > 2.0 && ovY > -2.5) {
+          const push = Math.min(24.0, (ovY + 3.0) * ovStr);
+          if (anchor === rShrine || anchor === rB04) {
+            rTown._sy -= push;
+            relievedSet.add(rTown.idx);
+            if (rB07 && rB07 !== anchor) { rB07._sy -= push; relievedSet.add(rB07.idx); }
+          } else {
+            rShrine._sy += push;
+            relievedSet.add(rShrine.idx);
+            if (rB04 && rB04 !== anchor) { rB04._sy += push; relievedSet.add(rB04.idx); }
+          }
+        }
+      }
+    }
+
     // Tight global displacement clamp around optimal static (gx, gy) so NO room can EVER fly far!
     for (const r of activeRooms) {
       if (r === anchor) {
