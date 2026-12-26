@@ -2736,9 +2736,10 @@ class PharloomWorldEngine {
         const isInline = (d.mode === 'inline');
         const isReturn = (d.mode === 'return');
         const isExpanded = isInline && this.expandedInlineIds.has(d.subId);
-        // Only collapsed / non-expanded arrows fade out when zoomed out past 380u! (Return arrows stay visible up to 460u!)
+        // Only collapsed / non-expanded arrows fade out when zoomed out past 380u!
+        // Inside subscenes, keep return exit arrows visible even when zoomed far out (up to 1200u)!
         if (!isExpanded && !isReturn && viewH > 380) continue;
-        if (isReturn && viewH > 460) continue;
+        if (isReturn && viewH > (this.layerId !== 'main' ? 1200 : 460)) continue;
         // Hide unrelated doorway arrows when inside an isolated nested interior
         if (this.activeInterior && d.mainRoom !== this.activeInterior.id) continue;
         const rm = this.roomById.get(d.mainRoom);
@@ -2777,7 +2778,7 @@ class PharloomWorldEngine {
           ctx.beginPath(); ctx.arc(px, py, rad * 0.75, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         }
 
-        const showLabel = isHov || (isExpanded && viewH <= 420) || (isReturn && viewH <= 150) || viewH <= 95;
+        const showLabel = isHov || (isExpanded && viewH <= 420) || (isReturn && viewH <= (this.layerId !== 'main' ? 220 : 150)) || viewH <= 95;
         let hitW = sz * 1.25, hitH = sz * 1.25;
         if (showLabel) {
           const title = isEn ? d.en : d.cn;
