@@ -3638,7 +3638,8 @@ function renderPinBar() {
   const pBtn = document.createElement('button');
   const isOpen = pinDrawer && pinDrawer.classList.contains('open');
   pBtn.className = 'pin-btn' + ((isOpen || engine.enabledPins.size > 0) ? ' active' : '');
-  pBtn.innerHTML = `<span>${isEn ? 'Markers' : '标点筛选'}</span><span class="p-cnt">${engine.enabledPins.size}/29</span>`;
+  const totalCats = (engine.pinData?.groups || []).reduce((s, g) => s + (g.cats?.length || 0), 0) || 28;
+  pBtn.innerHTML = `<span>${isEn ? 'Markers' : '标点筛选'}</span><span class="p-cnt">${engine.enabledPins.size}/${totalCats}</span>`;
   pBtn.onclick = () => {
     if (pinDrawer) {
       pinDrawer.classList.toggle('open');
